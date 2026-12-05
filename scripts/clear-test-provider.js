@@ -19,7 +19,7 @@ const DEAD = /^(https?:\/\/)?(127\.0\.0\.1|localhost)(:\d+)?/i;
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: 900, height: 700 });
   try {
-    await win.loadURL('https://shineai-9mr.pages.dev/');
+    await win.loadURL('https://aishine.lovable.app/');
     await new Promise((r) => setTimeout(r, 3000));
 
     const before = await win.webContents.executeJavaScript(`localStorage.getItem('shineAISettings') || ''`);

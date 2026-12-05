@@ -11,7 +11,10 @@
 
 const { buildSystemPrompt } = require('../src/main/agent/index.js');
 
-const URL_ = process.env.SHINE_CHAT_URL || 'https://shineai-9mr.pages.dev/api/chat';
+const URL_ = process.env.SHINE_CHAT_URL || 'https://aishine.lovable.app/api/shine/v1/chat/completions';
+// The endpoint is signed in rather than keyless now: pass the browsing
+// session's access token, or the server answers 401 with its sign-in message.
+const TOKEN = process.env.SHINE_SITE_TOKEN || '';
 
 async function ask(label, system, user) {
   const body = {
@@ -26,7 +29,9 @@ async function ask(label, system, user) {
   };
   const res = await fetch(URL_, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: TOKEN
+      ? { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` }
+      : { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   const text = await res.text();

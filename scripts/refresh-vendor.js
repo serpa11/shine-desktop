@@ -5,10 +5,13 @@
  *
  *   node scripts/refresh-vendor.js
  *
- * The app prefers https://shineai-9mr.pages.dev/ and only falls back to
+ * The app prefers https://aishine.lovable.app/ and only falls back to
  * vendor/shine.html when it cannot be reached, so that copy drifts out of
  * date the moment the site changes - which is how the background update
  * reached the site and not the fallback.
+ *
+ * The live app now lives at /shine.html behind the sign-in gate at /, so
+ * that is what gets saved: the gate is a shell that only frames it.
  *
  * It refuses to write a snapshot that would not load on its own: the page
  * has to have a body, and it may not depend on files a saved copy would not
@@ -18,7 +21,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const LIVE = 'https://shineai-9mr.pages.dev/';
+const LIVE = 'https://aishine.lovable.app/shine.html';
 const OUT = path.join(__dirname, '..', 'vendor', 'shine.html');
 
 function externalHosts(html) {
@@ -31,10 +34,16 @@ function externalHosts(html) {
 
 function relativeRefs(html) {
   const out = new Set();
-  const re = /(?:src|href)\s*=\s*["']([^"']+)["']/g;
+  // Only load dependencies count: a <script src> or <link href> that a saved
+  // copy cannot carry would leave the page half-dead. An <a href> is
+  // navigation, which a bundled fallback simply does not follow, so the
+  // account link in the site's header is not a reason to refuse the snapshot.
+  const re = /<([a-zA-Z][\w-]*)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"']+)["']/g;
   let m;
   while ((m = re.exec(html))) {
-    const u = m[1].trim();
+    const tag = m[1].toLowerCase();
+    if (tag === 'a' || tag === 'area' || tag === 'base') continue;
+    const u = m[2].trim();
     if (/^(https?:)?\/\//i.test(u)) continue;
     if (/^(data|blob|mailto|javascript|about):/i.test(u)) continue;
     if (u.startsWith('#') || u.includes('${')) continue;

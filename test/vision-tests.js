@@ -89,11 +89,12 @@ section('The site\'s own endpoint is recognised');
 
 {
   const isSiteOwnChat = functionFromDesktop('isSiteOwnChat');
-  const live = 'https://shineai-9mr.pages.dev/api/shine/chat/v1/chat/completions';
+  const live = 'https://aishine.lovable.app/api/shine/v1/chat/completions';
 
   check('the live path is the site\'s own model', isSiteOwnChat(live), live);
-  check('a relative path is too', isSiteOwnChat('/api/shine/chat/v1/chat/completions'));
-  check('the old path still works', isSiteOwnChat('https://example.test/api/chat'));
+  check('a relative path is too', isSiteOwnChat('/api/shine/v1/chat/completions'));
+  check('the previous path still works', isSiteOwnChat('/api/shine/chat/v1/chat/completions'));
+  check('the oldest path still works', isSiteOwnChat('https://example.test/api/chat'));
   check('a bare /api/shine/chat is enough', isSiteOwnChat('https://example.test/api/shine/chat'));
   check(
     'some other OpenAI endpoint is not mistaken for it',
@@ -107,14 +108,14 @@ section('The site\'s own endpoint is recognised');
   check('an absolute URL is passed through', siteChatEndpoint(live) === live);
   check(
     'a relative path resolves against the live origin',
-    siteChatEndpoint('/api/shine/chat/v1/chat/completions') === 'https://shineai-9mr.pages.dev/api/shine/chat/v1/chat/completions'
+    siteChatEndpoint('/api/shine/v1/chat/completions') === 'https://aishine.lovable.app/api/shine/v1/chat/completions'
   );
   // A file:// page has no origin, so this falls back to a hardcoded address.
   // That address was still /api/chat, which now answers 405 to a POST - the
   // offline fallback would have had no model at all.
-  const fallback = siteChatEndpoint('/api/shine/chat/v1/chat/completions');
-  check('the file:// fallback is the new endpoint, not the dead one', /\/api\/shine\/chat\//.test(fallback), fallback);
-  check('the file:// fallback points at the deployed site', fallback.startsWith('https://shineai-9mr.pages.dev/'), fallback);
+  const fallback = siteChatEndpoint('/api/shine/v1/chat/completions');
+  check('the file:// fallback is the current endpoint, not a dead one', /\/api\/shine\/v1\//.test(fallback), fallback);
+  check('the file:// fallback points at the deployed site', fallback.startsWith('https://aishine.lovable.app/'), fallback);
 }
 
 /* ------------------------------------------------------------------ */
@@ -293,7 +294,12 @@ section('Vision captures the screen');
   check('a JPEG comes back as base64', shot.data === Buffer.from('jpegbytes').toString('base64'));
   check('the capture asks for the display\'s own pixels', stubs.__requested && stubs.__requested.width === 1920, JSON.stringify(stubs.__requested));
   check('the capture asks for a JPEG', stubs.__quality > 0 && stubs.__quality <= 100, String(stubs.__quality));
-  check('vision exposes the default endpoint', typeof vision.DEFAULT_ENDPOINT === 'string' && /\/api\/shine\/chat\//.test(vision.DEFAULT_ENDPOINT), vision.DEFAULT_ENDPOINT);
+  check(
+    'vision exposes the default endpoint',
+    typeof vision.DEFAULT_ENDPOINT === 'string' &&
+      vision.DEFAULT_ENDPOINT === 'https://aishine.lovable.app/api/shine/v1/chat/completions',
+    vision.DEFAULT_ENDPOINT
+  );
 
   // A 4K display would be a multi-megabyte payload for no extra legibility.
   const big = loadVision({

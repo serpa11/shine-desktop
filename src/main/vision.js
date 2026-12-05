@@ -17,7 +17,7 @@ const { desktopCapturer, screen } = require('electron');
 
 const approvals = require('./agent/approvals');
 
-const DEFAULT_ENDPOINT = 'https://shineai-9mr.pages.dev/api/shine/chat/v1/chat/completions';
+const DEFAULT_ENDPOINT = 'https://aishine.lovable.app/api/shine/v1/chat/completions';
 const TIMEOUT_MS = 90000;
 
 // Longest side kept when scaling. A full-resolution capture of a large monitor
@@ -76,7 +76,7 @@ async function capture() {
  * caller is a dialog that has to show something either way.
  */
 async function run(payload) {
-  const { endpoint, prompt } = payload || {};
+  const { endpoint, prompt, token } = payload || {};
   let shot;
   try {
     shot = await capture();
@@ -103,9 +103,15 @@ async function run(payload) {
   };
 
   try {
+    // The site's model is signed in, not keyless: it expects the browsing
+    // session's access token. The renderer reads it off the page, so without
+    // one this stays a plain request and the server answers with its own
+    // sign-in message rather than a mysterious failure.
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers,
       cache: 'no-store',
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),

@@ -94,8 +94,140 @@
     if (/^https?:/i.test(url)) return url;
     var origin = String(location.origin || '');
     if (/^https?:/i.test(origin)) return origin + (url.charAt(0) === '/' ? url : '/' + url);
-    return 'https://shineai-9mr.pages.dev/api/shine/chat/v1/chat/completions';
+    // The bundled copy runs from file://, where there is no origin to resolve
+    // against, so it addresses the deployed site directly.
+    return 'https://aishine.lovable.app/api/shine/v1/chat/completions';
   }
+
+  /* ======================================================================
+     Site session
+     ====================================================================== */
+
+  /**
+   * The site now stands behind its own sign-in.
+   *
+   * `/` is the gate and `/shine.html` is the app. The app posts to
+   * /api/shine/v1 with the signed-in session's access token as a bearer
+   * token, reading it from window.parent - which is this very window, since
+   * the desktop copy runs the app as the top document rather than inside the
+   * gate's iframe.
+   *
+   * So two jobs land here and only here: crossing from the gate to the app as
+   * soon as storage holds a session, and answering __shineGetToken. The agent
+   * and Vision ask for the same token through token() instead of reaching
+   * into storage themselves.
+   */
+  var SiteSession = (function () {
+    // Both values ship in the site's own bundle. The session is stored under
+    // a key derived from this host, the same way the site derives it.
+    var AUTH_ORIGIN = 'https://c--b2b536ef-a745-4dd2-a38d-204c7307f639-prod.lovable.cloud';
+    var API_KEY = 'sb_publishable_OuGyocVpPdEiC36Iw2Xy_w_GpH6slEW';
+    var STORAGE_KEY = 'sb-' + AUTH_ORIGIN.replace(/^https?:\/\//, '').split('.')[0] + '-auth-token';
+    var APP_PATH = '/shine.html';
+
+    function live() {
+      return location.protocol === 'https:' && location.host === 'aishine.lovable.app';
+    }
+
+    function read() {
+      if (!live()) return null;
+      try {
+        var raw = localStorage.getItem(STORAGE_KEY);
+        var session = raw ? JSON.parse(raw) : null;
+        return session && session.access_token ? session : null;
+      } catch (err) {
+        return null;
+      }
+    }
+
+    function write(session) {
+      if (!live()) return;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+      } catch (err) {
+        // Private mode or a full quota: the token already in hand keeps working.
+      }
+    }
+
+    var refreshing = null;
+    function refresh(session) {
+      if (refreshing) return refreshing;
+      refreshing = fetch(AUTH_ORIGIN + '/auth/v1/token?grant_type=refresh_token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: API_KEY,
+          Authorization: 'Bearer ' + API_KEY,
+        },
+        body: JSON.stringify({ refresh_token: session.refresh_token }),
+      })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (next) {
+          if (next && next.access_token) {
+            write(next);
+            return next;
+          }
+          return null;
+        })
+        .catch(function () { return null; })
+        .then(function (value) {
+          refreshing = null;
+          return value;
+        });
+      return refreshing;
+    }
+
+    /** The site's access token, renewed a minute before it expires. */
+    async function token() {
+      var session = read();
+      if (!session) return null;
+      var expires = (session.expires_at || 0) * 1000;
+      if (!expires || Date.now() < expires - 60000) return session.access_token;
+      if (!session.refresh_token) return session.access_token;
+      var next = await refresh(session);
+      return next ? next.access_token : null;
+    }
+
+    /**
+     * Gate to app, and app back to gate when the session has gone.
+     *
+     * The first run lands on the site's own sign-in screen and waits there;
+     * every run after it crosses over as soon as storage has a session. The
+     * bundled copy never routes - it has no origin to route from.
+     */
+    function route() {
+      if (!live()) return;
+      if (location.pathname.indexOf(APP_PATH) === 0) {
+        if (!read()) location.replace('/');
+        return;
+      }
+      if (read()) {
+        location.replace(APP_PATH);
+        return;
+      }
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries += 1;
+        if (read()) {
+          clearInterval(timer);
+          location.replace(APP_PATH);
+        } else if (tries > 600) {
+          clearInterval(timer);
+        }
+      }, 500);
+    }
+
+    function install() {
+      if (!live()) return;
+      // shine.html reads the token off its parent; the app is its own parent.
+      if (location.pathname.indexOf(APP_PATH) === 0) window.__shineGetToken = token;
+      route();
+    }
+
+    return { install: install, token: token, live: live };
+  })();
+
+  SiteSession.install();
 
   /* ======================================================================
      Toasts
@@ -1049,9 +1181,13 @@
 
       // The endpoint the page itself posts to, resolved to an absolute URL:
       // the bundled fallback runs from file://, where there is no origin.
-      var endpoint = siteChatEndpoint('/api/shine/chat/v1/chat/completions');
+      var endpoint = siteChatEndpoint('/api/shine/v1/chat/completions');
 
-      D.vision.describe({ endpoint: endpoint }).then(
+      // Vision posts from the main process, which cannot see the page's
+      // storage: the session is handed across with the request.
+      SiteSession.token().then(function (token) {
+        return D.vision.describe({ endpoint: endpoint, token: token || '' });
+      }).then(
         function (result) {
           if (!result) {
             fail('Shine got nothing back from that look.');
@@ -1243,17 +1379,18 @@
      * streams and the main-process proxy does not. It is only recognised here,
      * so PC Control can take the same request over.
      *
-     * The path moved when the site moved to Cloudflare Workers AI: it was
-     * /api/chat and is now /api/shine/chat/v1/chat/completions. Matching only
-     * the old path left the new one to matchProvider's OpenAI-shaped
-     * catch-all, which claimed it as the site's "Custom AI" provider - so with
-     * PC Control on the request was looked for an API key, found none and was
-     * handed back untouched, and keyless PC Control simply stopped firing.
-     * Both paths are matched so a copy of the site from either era works.
+     * The path has moved twice: /api/chat, then /api/shine/chat/v1 when the
+     * site moved to Cloudflare Workers AI, and now /api/shine/v1 on Lovable.
+     * Matching only the older paths left the new one to matchProvider's
+     * OpenAI-shaped catch-all, which claimed it as the site's "Custom AI"
+     * provider - so with PC Control on the request was looked for an API key,
+     * found none and was handed back untouched, and keyless PC Control simply
+     * stopped firing. Every era is matched so a copy of the site from any of
+     * them works.
      */
     function isSiteOwnChat(url) {
       var u = String(url || '');
-      return /\/api\/shine\/chat(\/|\?|$)/i.test(u) || /\/api\/chat(\?|$)/i.test(u);
+      return /\/api\/shine\/(chat|v1)(\/|\?|$)/i.test(u) || /\/api\/chat(\?|$)/i.test(u);
     }
 
     function headerValue(headers, name) {
@@ -1376,12 +1513,16 @@
 
       var ai = ShineStore.ai();
 
+      // The site's model takes no API key, but it is no longer public: it
+      // wants the signed-in session's token, which only this page can read.
+      var siteToken = siteChat ? await SiteSession.token() : '';
+
       setBusy(true);
       try {
         var result = await D.pc.run({
           provider: provider,
           model: model,
-          apiKey: key,
+          apiKey: siteChat ? siteToken : key,
           // The site's model is addressed by the endpoint itself rather than
           // by a base URL plus a model name.
           baseUrl: siteChat ? siteChatEndpoint(url) : provider === 'custom' ? ai.custom?.baseUrl : '',
@@ -1389,7 +1530,7 @@
           query: query,
           history: readHistory(8).filter(function (turn) { return turn.text !== query; }),
           systemContext: siteChat
-            ? 'You are talking to the model built into the Shine site. It needs no API key.'
+            ? 'You are talking to the model built into the Shine site. It takes no API key - only the signed-in site session.'
             : 'The active AI provider is ' + provider + '.',
         });
 

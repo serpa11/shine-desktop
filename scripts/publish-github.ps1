@@ -205,7 +205,7 @@ Shine Setup $version
 
 ShineSetup.exe is the installer. It shows you the install location and asks whether you want a desktop shortcut, a Start Menu shortcut, Shine to start with Windows, and whether to open it when the install finishes.
 
-The app adds three things to shineai-9mr.pages.dev: real window buttons, a PC Control mode that asks before every action it takes, and dictation through the site's own microphone button.
+The app adds three things to aishine.lovable.app: real window buttons, a PC Control mode that asks before every action it takes, and dictation through the site's own microphone button.
 "@
     }
 

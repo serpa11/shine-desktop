@@ -14,7 +14,10 @@
 const { buildSystemPrompt } = require('../src/main/agent/index.js');
 const { flattenForTextProtocol } = require('../src/main/agent/providers.js');
 
-const URL_ = process.env.SHINE_CHAT_URL || 'https://shineai-9mr.pages.dev/api/chat';
+const URL_ = process.env.SHINE_CHAT_URL || 'https://aishine.lovable.app/api/shine/v1/chat/completions';
+// The endpoint is signed in rather than keyless now: pass the browsing
+// session's access token, or the server answers 401 with its sign-in message.
+const TOKEN = process.env.SHINE_SITE_TOKEN || '';
 
 const TEXT_PROTOCOL = `You can control this PC. Instead of calling tools, write your action on its own line using exactly this format:
 
@@ -31,7 +34,9 @@ async function ask(label, messages, maxTokens) {
   const t0 = Date.now();
   const res = await fetch(URL_, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: TOKEN
+      ? { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` }
+      : { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   const text = await res.text();

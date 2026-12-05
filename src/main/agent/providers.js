@@ -71,8 +71,13 @@ function endpointFor(provider, baseUrl) {
 
 function headersFor(provider, apiKey, authStyle, baseUrl) {
   const headers = { 'Content-Type': 'application/json' };
-  // The site's own model takes no credentials at all.
-  if (provider === SHINE) return headers;
+  // The site's own model takes no API key - it is addressed by the endpoint -
+  // but it is no longer public: it wants the signed-in site session as a
+  // bearer token, which the renderer passes through as apiKey.
+  if (provider === SHINE) {
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    return headers;
+  }
   switch (provider) {
     case 'claude':
       headers['x-api-key'] = apiKey;
@@ -87,7 +92,7 @@ function headersFor(provider, apiKey, authStyle, baseUrl) {
       headers.Authorization = `Bearer ${apiKey}`;
   }
   if (provider === 'openrouter') {
-    headers['HTTP-Referer'] = 'https://shineai-9mr.pages.dev/';
+    headers['HTTP-Referer'] = 'https://aishine.lovable.app/';
     headers['X-Title'] = 'Shine Desktop';
   }
   return headers;

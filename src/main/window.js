@@ -8,7 +8,7 @@ const store = require('./store');
 
 const isDev = process.argv.includes('--dev');
 const LOCAL_FALLBACK = path.join(__dirname, '..', '..', 'vendor', 'shine.html');
-const REMOTE_ORIGIN = 'https://shineai-9mr.pages.dev';
+const REMOTE_ORIGIN = 'https://aishine.lovable.app';
 
 let mainWindow = null;
 let quitting = false;
@@ -199,14 +199,16 @@ function loadContent(win) {
   });
 
   win.webContents.once('did-fail-load', (_e, code, desc, url) => {
-    if (url === remoteUrl) fallback(`${desc} (${code})`);
+    if (sameOrigin(url, remoteUrl)) fallback(`${desc} (${code})`);
   });
 
-  // If the live site hangs, drop to the bundled copy.
+  // If the live site hangs, drop to the bundled copy. The page is allowed to
+  // move within its own origin - the sign-in gate hands over to /shine.html -
+  // so this compares origins rather than exact addresses.
   setTimeout(() => {
     if (win.isDestroyed() || win.webContents.isLoading()) return;
     const current = win.webContents.getURL();
-    if (current && !current.startsWith('file://') && current !== remoteUrl) fallback('The live site did not finish loading.');
+    if (current && !current.startsWith('file://') && !sameOrigin(current, remoteUrl)) fallback('The live site did not finish loading.');
   }, 20000);
 }
 

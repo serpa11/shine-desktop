@@ -149,7 +149,7 @@ section('The contract with the site');
 (async () => {
   let html = null;
   try {
-    const res = await fetch('https://shineai-9mr.pages.dev/', { signal: AbortSignal.timeout(20000) });
+    const res = await fetch('https://aishine.lovable.app/shine.html', { signal: AbortSignal.timeout(20000) });
     if (res.ok) html = await res.text();
   } catch {
     html = null;

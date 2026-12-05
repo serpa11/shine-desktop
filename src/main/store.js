@@ -33,7 +33,7 @@ const DEFAULTS = {
   },
   app: {
     useRemoteSite: true,
-    remoteUrl: 'https://shineai-9mr.pages.dev/',
+    remoteUrl: 'https://aishine.lovable.app/',
     launchOnStartup: false,
   },
   telemetry: { activityLog: true },
