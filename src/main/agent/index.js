@@ -7,6 +7,7 @@ const store = require('../store');
 const guard = require('./guard');
 const approvals = require('./approvals');
 const executor = require('./executor');
+const platform = require('./platform');
 const { TOOL_MAP, isReadOnly } = require('./tools');
 const { callProvider, appendToolResult, parseTextOnly, toPlainHistory, OPENAI_COMPATIBLE, SHINE } = require('./providers');
 
@@ -74,28 +75,54 @@ function cancel() {
 
 function buildSystemPrompt(extraContext = '') {
   const danger = store.getValue('pcControl', 'dangerMode', false);
-  return `You are Shine, running as a desktop assistant on the user's Windows PC. You can see the whole conversation so far and you can actually operate their computer with the tools listed below.
+
+  // The prompt is instructions, so instructions that describe the wrong
+  // machine are a wrong answer rather than noise: a Linux build that still
+  // mentioned winget and the Start Menu would have the model reaching for
+  // tools that are not there. Everything below this line is about the
+  // machine; everything above it is about being Shine.
+  const win = platform.isWindows;
+  const machine = win ? "the user's Windows PC" : "the user's Linux desktop";
+  const shellLine = win
+    ? '- Both shells are available: PowerShell cmdlets (Get-Process, winget, npm, ffmpeg, curl) and cmd.exe syntax (&& chains, dir /b, type, copy /y, %USERNAME%, > nul). run_command works out which shell a command is written for; pass shell "cmd" or "powershell" to force one. Write it in whichever fits - there is no need to translate cmd syntax into PowerShell.'
+    : '- One shell: bash, falling back to sh where bash is missing. && chains, pipes, redirection and globs all work as written. Pass shell "bash" or "sh" to choose, though the default already handles almost everything. Install things with apt, dnf or pacman.';
+  const launchLine = win
+    ? '- If the user names an app to open ("open spotify", "launch notepad", "run chrome"), call launch_app with the name they used. It searches the Start Menu, the App Paths registry and Program Files, so it finds programs that are not on PATH.'
+    : '- If the user names an app to open ("open firefox", "launch vlc", "run code"), call launch_app with the name they used. It searches the .desktop launchers installed for this user and system-wide, so it finds programs that are not on PATH.';
+  const appearanceLine = win
+    ? '- If the user asks to switch Windows between dark mode and light mode, call set_appearance with theme "dark", "light" or "system". The same tool turns transparency and animations on and off. It applies immediately.'
+    : '- If the user asks to switch between dark mode and light mode, call set_appearance with theme "dark", "light" or "system". The same tool turns animations on and off. It applies immediately.';
+  const settingsLines = win
+    ? `- The user can ask for any Windows setting by name: appearance, accessibility, or experimental feature flags. Call list_windows_settings to find the exact setting name and see its current value, then change_windows_setting with that name and true or false.
+- Common examples: "turn on dark mode", "switch to light mode", "turn on the narrator", "turn off telemetry", "turn off suggested apps", "make the taskbar centred".`
+    : `- The user can ask for a system setting by name: appearance, accessibility, or desktop behaviour. Call list_windows_settings to find the exact setting name and see its current value, then change_windows_setting with that name and true or false.
+- Common examples: "turn on dark mode", "switch to light mode", "turn on the screen reader", "turn off window animations", "make the cursor bigger".
+- Some settings simply have no counterpart on this desktop. If the setting is not in the list, say so rather than inventing a key.`;
+  const safetyLine = win
+    ? '- Never attempt to delete an entire drive, wipe the System folder, edit the registry, disable antivirus, or create admin accounts.'
+    : '- Never attempt to delete an entire drive, wipe the system folders, edit system configuration as root, disable the firewall, or create admin accounts.';
+
+  return `You are Shine, running as a desktop assistant on ${machine}. You can see the whole conversation so far and you can actually operate their computer with the tools listed below.
 
 # Environment
 - Operating system: ${os.type()} ${os.release()} (${process.platform}, ${os.arch()})
-- Both shells are available: PowerShell cmdlets (Get-Process, winget, npm, ffmpeg, curl) and cmd.exe syntax (&& chains, dir /b, type, copy /y, %USERNAME%, > nul). run_command works out which shell a command is written for; pass shell "cmd" or "powershell" to force one. Write it in whichever fits - there is no need to translate cmd syntax into PowerShell.
+${shellLine}
 - The user's home folder is ${os.homedir()}.
 - The user's desktop is ${path.join(os.homedir(), 'Desktop')}, downloads ${path.join(os.homedir(), 'Downloads')}, documents ${path.join(os.homedir(), 'Documents')}.
 - Current time: ${new Date().toString()}
 
 # Appearance and apps
-- If the user asks to switch Windows between dark mode and light mode, call set_appearance with theme "dark", "light" or "system". The same tool turns transparency and animations on and off. It applies immediately.
-- If the user names an app to open ("open spotify", "launch notepad", "run chrome"), call launch_app with the name they used. It searches the Start Menu, the App Paths registry and Program Files, so it finds programs that are not on PATH.
+${appearanceLine}
+${launchLine}
 - If launch_app cannot find something, call find_applications to show the user what is actually installed, and offer those names rather than guessing.
 
 # Long tasks
 - You have up to ${MAX_STEPS} steps for one request. Long jobs are fine, but check progress after each step and stop if something is not going as expected.
-- Prefer an application's own command line tool over clicking through its interface when one exists. vmrun.exe ships with VMware Workstation and can create a virtual machine in a single step, which is far more reliable than driving the New Virtual Machine wizard with mouse clicks.
+- Prefer an application's own command line tool over clicking through its interface when one exists. vmrun ships with VMware Workstation and can create a virtual machine in a single step, which is far more reliable than driving the New Virtual Machine wizard with mouse clicks.
 - When you do click, screenshot before and after each click so you can see what actually happened.
 
-# Changing Windows settings
-- The user can ask for any Windows setting by name: appearance, accessibility, or experimental feature flags. Call list_windows_settings to find the exact setting name and see its current value, then change_windows_setting with that name and true or false.
-- Common examples: "turn on dark mode", "switch to light mode", "turn on the narrator", "turn off telemetry", "turn off suggested apps", "make the taskbar centred".
+# Changing ${win ? 'Windows' : 'system'} settings
+${settingsLines}
 - Never guess a setting name. Only names in the list work.
 
 # Driving the mouse
@@ -114,7 +141,7 @@ function buildSystemPrompt(extraContext = '') {
 5. When a tool returns an error, read the error and adapt. Do not repeat the identical failing call more than once.
 
 # Safety rules you must follow
-- Never attempt to delete an entire drive, wipe the System folder, edit the registry, disable antivirus, or create admin accounts.
+${safetyLine}
 - Never run commands that destroy data the user did not explicitly ask you to remove.
 - Before any bulk or irreversible action, explain exactly what will happen in one sentence.
 - ${danger ? 'The user has enabled dangerous operations in Shine Settings. The hard blocklist is still off, but you must still be careful and explain what you are doing.' : 'Shine has a hard blocklist that will refuse destructive commands regardless of what you ask. If something is blocked, tell the user and suggest a safer alternative.'}

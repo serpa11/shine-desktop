@@ -13,6 +13,15 @@
  * unless the user has explicitly enabled "allow read-only without asking".
  */
 
+const platform = require('./platform');
+
+// The descriptions are instructions too: one that promises PowerShell on a
+// machine that has none sends the model hunting for a shell that is not
+// there. Anything naming a shell, a folder or a file type is chosen per
+// machine, the same way the system prompt is.
+const WIN = platform.isWindows;
+const TRASH = WIN ? 'Recycle Bin' : 'trash';
+
 const T = (name, description, parameters, risk) => ({ name, description, parameters, risk });
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
@@ -131,12 +140,12 @@ const TOOLS = [
   ),
   T(
     'delete_path',
-    'Delete a file or folder. Folders go to the Recycle Bin when possible so they can be restored.',
+    `Delete a file or folder. Folders go to the ${TRASH} when possible so they can be restored.`,
     {
       type: 'object',
       properties: {
         path: str('Absolute path to delete.'),
-        permanent: bool('Bypass the Recycle Bin. Requires explicit user confirmation.'),
+        permanent: bool(`Bypass the ${TRASH}. Requires explicit user confirmation.`),
       },
       required: ['path'],
       additionalProperties: false,
@@ -190,12 +199,18 @@ const TOOLS = [
 
   T(
     'run_command',
-    'Run a command and return its output. Both shells work: PowerShell commands (Get-Process, winget, git, npm, ffmpeg, curl) and cmd.exe syntax (&& chains, dir /b, type, copy /y, %USERNAME%, > nul) are both understood - the shell is picked from the command, or set shell explicitly. Give it one command at a time and quote paths.',
+    WIN
+      ? 'Run a command and return its output. Both shells work: PowerShell commands (Get-Process, winget, git, npm, ffmpeg, curl) and cmd.exe syntax (&& chains, dir /b, type, copy /y, %USERNAME%, > nul) are both understood - the shell is picked from the command, or set shell explicitly. Give it one command at a time and quote paths.'
+      : 'Run a command and return its output. It runs under bash when bash is there and sh otherwise, so && chains, pipes, redirection, globs and command substitution all work. Give it one command at a time and quote paths.',
     {
       type: 'object',
       properties: {
-        command: str('The exact command to run, e.g. "winget list --name Discord".'),
-        shell: str('Optional: "powershell" or "cmd" to force a shell. Omit to detect it from the command.'),
+        command: WIN
+          ? 'The exact command to run, e.g. "winget list --name Discord".'
+          : 'The exact command to run, e.g. "ps aux | grep node" or "df -h".',
+        shell: WIN
+          ? 'Optional: "powershell" or "cmd" to force a shell. Omit to detect it from the command.'
+          : 'Optional: "bash" or "sh" to force a shell. Omit to use bash whenever it is installed.',
         timeoutMs: num('How long to wait before giving up. Default 30000, maximum 300000.'),
       },
       required: ['command'],
@@ -205,7 +220,9 @@ const TOOLS = [
   ),
   T(
     'open_path',
-    'Open a file or folder in its default Windows application.',
+    WIN
+      ? 'Open a file or folder in its default Windows application.'
+      : 'Open a file or folder with whatever the desktop has set as its default for that type.',
     {
       type: 'object',
       properties: { path: str('Absolute path to open.') },
@@ -227,11 +244,15 @@ const TOOLS = [
   ),
   T(
     'launch_app',
-    'Open an installed application by name, e.g. "notepad", "calc", "spotify", "chrome". Searches the Start Menu, the App Paths registry and Program Files, so it finds apps that are not on PATH. Pass a full path to open a specific program.',
+    WIN
+      ? 'Open an installed application by name, e.g. "notepad", "calc", "spotify", "chrome". Searches the Start Menu, the App Paths registry and Program Files, so it finds apps that are not on PATH. Pass a full path to open a specific program.'
+      : 'Open an installed application by name, e.g. "firefox", "files", "spotify". Searches the .desktop launchers the desktop keeps in its application folders, so it finds apps that are not on PATH. Pass a full path to open a specific program.',
     {
       type: 'object',
       properties: {
-        name: str('App name as the user said it, or a full path to an .exe file.'),
+        name: WIN
+          ? 'App name as the user said it, or a full path to an .exe file.'
+          : 'App name as the user said it, or a full path to an executable.',
         arguments: str('Optional command line arguments.'),
       },
       required: ['name'],
@@ -309,12 +330,16 @@ const TOOLS = [
   ),
   T(
     'type_command',
-    'Open a terminal and type a cmd or PowerShell command into it so the user can see exactly what was run. By default it also presses Enter to run it; set pressEnter to false to just write it out.',
+    WIN
+      ? 'Open a terminal and type a cmd or PowerShell command into it so the user can see exactly what was run. By default it also presses Enter to run it; set pressEnter to false to just write it out.'
+      : 'Open a terminal and type the command into it so the user can see exactly what was run. By default it also presses Enter to run it; set pressEnter to false to just write it out.',
     {
       type: 'object',
       properties: {
         command: str('The command line to type.'),
-        shell: str('"powershell" (default), "cmd" or "terminal".'),
+        shell: WIN
+          ? '"powershell" (default), "cmd" or "terminal".'
+          : '"bash" (default), "sh" or "terminal" - all three open the desktop terminal and type into it.',
         pressEnter: bool('Press Enter to run it. Set false to only type it out.'),
       },
       required: ['command'],
@@ -324,7 +349,9 @@ const TOOLS = [
   ),
   T(
     'run_script_file',
-    'Run a batch or PowerShell script file (.bat, .cmd or .ps1) and report its exit code and output.',
+    WIN
+      ? 'Run a batch or PowerShell script file (.bat, .cmd or .ps1) and report its exit code and output.'
+      : 'Run a shell script file (.sh or .bash) under bash and report its exit code and output.',
     {
       type: 'object',
       properties: {
