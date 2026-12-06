@@ -354,6 +354,66 @@ Add-Type -AssemblyName System.Windows.Forms
 ${steps.join('\n')}`;
 }
 
+/* ------------------------------------------------------------------ */
+/* Windows settings Shine knows how to change                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The settings change_windows_setting is allowed to touch.
+ *
+ * This is deliberately a fixed list rather than free-form registry writes.
+ * "Change any Windows setting" built on a registry string would let the model
+ * corrupt the machine; built on a table, it can only ever reach settings
+ * someone chose to expose. Keys are HKCU so nothing needs administrator.
+ *
+ * It lives here rather than in executor.js because it is nothing but
+ * Windows: the registry paths and SystemParametersInfo calls are this
+ * machine's, and the Linux side carries its own table.
+ */
+const ACCESSIBILITY_KEY = 'HKCU:\\Control Panel\\Accessibility';
+const PERSONALIZE = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize';
+const DESKTOP = 'HKCU:\\Control Panel\\Desktop';
+const EXPLORER = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced';
+const FEATURES = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\FeatureConfig';
+
+const WINDOWS_SETTINGS = {
+  // Appearance
+  dark_mode: { group: 'appearance', kind: 'theme', key: PERSONALIZE, name: 'AppsUseLightTheme', description: 'Windows and apps in dark mode. Off means light mode.' },
+  transparency: { group: 'appearance', kind: 'spi', spi: '0x0013', spiFlags: 0, description: 'Transparency effects behind windows and in menus.' },
+  animations: { group: 'appearance', kind: 'spi', spi: '0x0048', description: 'Window minimise and maximise animations.' },
+  taskbar_alignment: { group: 'appearance', kind: 'reg', key: EXPLORER + '\\TaskbarSi', name: 'TaskbarAl', type: 'dword', description: 'Where taskbar icons sit: 0 left, 1 centre, 2 right.' },
+  show_desktop_icons: { group: 'appearance', kind: 'reg', key: EXPLORER + '\\Desktop', name: 'HideIcons', type: 'dword', description: 'Hide all desktop icons when off.' },
+  transparency_taskbar: { group: 'appearance', kind: 'reg', key: PERSONALIZE, name: 'EnableTransparency', type: 'dword', description: 'Transparent taskbar.' },
+  start_sound: { group: 'appearance', kind: 'reg', key: DESKTOP, name: 'MNS', type: 'dword', description: 'Play a sound when Windows starts.' },
+
+  // Accessibility
+  magnifier: { group: 'accessibility', kind: 'reg', key: ACCESSIBILITY_KEY, name: 'Magnifier', type: 'dword', description: 'The screen magnifier.' },
+  narrator: { group: 'accessibility', kind: 'reg', key: `HKCU:\\Control Panel\\Accessibility\\Narrator`, name: 'Narrator', type: 'dword', description: 'Screen reader that reads text aloud.' },
+  narrator_verbose: { group: 'accessibility', kind: 'reg', key: `HKCU:\\Control Panel\\Accessibility\\Narrator`, name: 'Verbose', type: 'dword', description: 'Narrator verbosity.' },
+  high_contrast: { group: 'accessibility', kind: 'reg', key: ACCESSIBILITY_KEY, name: 'HighContrast', type: 'dword', description: 'High contrast colour scheme.' },
+  sticky_keys: { group: 'accessibility', kind: 'reg', key: ACCESSIBILITY_KEY + '\\StickyKeys', name: 'Flags', type: 'dword', description: 'Sticky keys, so modifier keys latch.' },
+  filter_keys: { group: 'accessibility', kind: 'reg', key: ACCESSIBILITY_KEY + '\\Keyboard Response', name: 'Flags', type: 'dword', description: 'Filter keys, ignores brief keystrokes.' },
+  toggle_keys: { group: 'accessibility', kind: 'reg', key: ACCESSIBILITY_KEY + '\\ToggleKeys', name: 'Flags', type: 'dword', description: 'Toggle keys, Num Lock and Caps Lock.' },
+  mouse_keys: { group: 'accessibility', kind: 'reg', key: ACCESSIBILITY_KEY + '\\MouseKeys', name: 'Flags', type: 'dword', description: 'Move the pointer with the number pad.' },
+  keyboard_repeat_delay: { group: 'accessibility', kind: 'reg', key: DESKTOP, name: 'KeyboardDelay', type: 'dword', description: 'Delay before a held key repeats, in milliseconds.' },
+  cursor_trails: { group: 'accessibility', kind: 'reg', key: ACCESSIBILITY_KEY + '\\CursorTrails', name: 'Flags', type: 'dword', description: 'Leave a trail behind the pointer.' },
+  cursor_size: { group: 'accessibility', kind: 'reg', key: DESKTOP, name: 'CursorSize', type: 'dword', description: 'Pointer size, 1 small to 15 huge.' },
+  scrollbar_width: { group: 'accessibility', kind: 'reg', key: DESKTOP, name: 'ScrollbarWidth', type: 'dword', description: 'Scrollbar width in pixels.' },
+  animation_disabled_systemwide: { group: 'accessibility', kind: 'reg', key: `HKCU:\\Control Panel\\Desktop\\WindowMetrics`, name: 'MinAnimate', type: 'dword', description: 'Disable all window animations system wide.' },
+  smooth_scrolling: { group: 'accessibility', kind: 'reg', key: DESKTOP, name: 'UserPreferencesMask', type: 'dword', description: 'Smooth scrolling bitmask.' },
+
+  // Experimental / insider feature flags
+  dev_mode: { group: 'features', kind: 'reg', key: 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock', name: 'AllowDevelopmentWithoutDevLicense', type: 'dword', description: 'Developer Mode. Needs administrator.' },
+  feature_explorer: { group: 'features', kind: 'reg', key: FEATURES, name: 'ShowFeatureUpdatesUI', type: 'dword', description: 'Show the Windows Insider feature flight control.' },
+  telemetry: { group: 'features', kind: 'reg', key: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\DataCollection', name: 'AllowTelemetry', type: 'dword', description: 'Diagnostics and telemetry level, 0 off to 3 full.' },
+  ads: { group: 'features', kind: 'reg', key: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', name: 'SubscribedContent-338388Enabled', type: 'dword', description: 'Suggested apps and tips in Start.' },
+  tips: { group: 'features', kind: 'reg', key: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', name: 'SystemPaneSuggestionsEnabled', type: 'dword', description: 'Windows tips and suggestions.' },
+  suggestions: { group: 'features', kind: 'reg', key: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', name: 'SilentInstalledAppsEnabled', type: 'dword', description: 'Silently installed suggested apps.' },
+  web_search: { group: 'features', kind: 'reg', key: DESKTOP, name: 'DisableSearchBoxSuggestions', type: 'dword', description: 'Stop Bing web results appearing in the Start search box.' },
+  file_extensions_hidden: { group: 'features', kind: 'reg', key: EXPLORER + '\\FileExts', name: 'HideFileExt', type: 'dword', description: 'Hide known file extensions.' },
+  compact_start: { group: 'features', kind: 'reg', key: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', name: 'Start_TrackDocs', type: 'dword', description: 'Show recently opened items in Start and Explorer.' },
+};
+
 const toolImpls = {
   async close_app(args) {
     const name = String(args.name || '').trim();
@@ -623,10 +683,170 @@ Write-Output "TYPED"`;
         throw new Error(`Unknown power action "${action}".`);
     }
   },
+
+  /**
+   * Changes a named Windows setting.
+   *
+   * The user asked for this to be a whole settings changer rather than just
+   * theme switching, so it covers the groups people actually ask for:
+   * appearance, accessibility, and experimental feature flags.
+   *
+   * Every setting is looked up in a table rather than passed through to the
+   * registry raw, so the model can only ever reach settings that are listed
+   * here. That matters: "change any Windows setting" written as free-form
+   * registry writes would be an unbounded way to break someone's PC.
+   */
+  async change_windows_setting(args) {
+    const setting = String(args.setting || '').trim();
+    const value = args.value;
+    const enabled = value === undefined ? true : value === true || String(value).toLowerCase() === 'true' || String(value).toLowerCase() === 'on' || value === 1;
+
+    const entry = WINDOWS_SETTINGS[setting];
+    if (!entry) {
+      const groups = [...new Set(Object.values(WINDOWS_SETTINGS).map((s) => s.group))].join(', ');
+      throw new Error(
+        `There is no Windows setting called "${setting}" in Shine's list. Available groups: ${groups}. Call list_windows_settings to see every setting Shine knows how to change.`
+      );
+    }
+
+    if (entry.kind === 'theme') {
+      // Sibling, not execute(): going through the dispatcher would make this
+      // module import executor.js, which already imports this one.
+      const out = await toolImpls.set_appearance({ theme: enabled ? 'dark' : 'light' });
+      return { setting, group: entry.group, value: enabled ? 'dark' : 'light', ...out };
+    }
+
+    if (entry.kind === 'spi') {
+      const on = enabled ? 1 : 0;
+      const r = await runPowerShell(
+        `${USER32_CSHARP}
+$sig = @'
+[DllImport("user32.dll")] public static extern int SystemParametersInfo(uint a, uint b, uint c, uint d);
+'@
+$t = Add-Type -MemberDefinition $sig -Name 'SpiS' -Namespace 'ShineS' -PassThru
+$t::SystemParametersInfo(${entry.spi}, 0, ${on}, ${entry.spiFlags ?? 3}) | Out-Null
+$r2 = Add-Type -MemberDefinition $sig -Name 'SpiR' -Namespace 'ShineR' -PassThru
+$r2::SystemParametersInfo(0x031A, 0, 0, 0x0002) | Out-Null
+Write-Output "SET"`,
+        { timeoutMs: 20000 }
+      );
+      if (!r.ok) throw new Error(`Could not change ${setting}: ${r.stderr}`);
+      return { setting, group: entry.group, value: enabled };
+    }
+
+    // Everything else is a DWORD or string under HKCU.
+    const type = entry.type === 'string' ? 'String' : 'DWord';
+    const stored = type === 'DWord' ? (enabled ? 1 : 0) : String(enabled ? 1 : value);
+    const script = `
+$ErrorActionPreference = 'Stop'
+$key = ${psQuote(entry.key)}
+if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+Set-ItemProperty -Path $key -Name ${psQuote(entry.name)} -Value ${psQuote(stored)} -Type ${type} -Force
+Write-Output "SET"`;
+    const r = await runPowerShell(script, { timeoutMs: 20000 });
+    if (!r.ok) throw new Error(`Could not change ${setting}: ${r.stderr}`);
+    return { setting, group: entry.group, value: enabled, key: entry.key, name: entry.name };
+  },
+
+  /** Reports what every supported Windows setting is currently set to. */
+  async list_windows_settings() {
+    const rows = [];
+    for (const [name, entry] of Object.entries(WINDOWS_SETTINGS)) {
+      let current = null;
+      if (entry.kind === 'reg') {
+        const r = await runPowerShell(
+          `try { $v = (Get-ItemProperty -Path ${psQuote(entry.key)} -Name ${psQuote(entry.name)} -ErrorAction Stop).${entry.name}; if ($v -eq 1) { 'on' } elseif ($v -eq 0) { 'off' } else { [string]$v } } catch { 'not set' }`,
+          { timeoutMs: 12000 }
+        );
+        current = r.stdout.trim() || 'unknown';
+      } else if (entry.kind === 'theme') {
+        const r = await runPowerShell(
+          `$v = (Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Name AppsUseLightTheme -ErrorAction SilentlyContinue).AppsUseLightTheme
+if ($v -eq 1) { 'light' } elseif ($v -eq 0) { 'dark' } else { 'system' }`,
+          { timeoutMs: 12000 }
+        );
+        current = r.stdout.trim() || 'system';
+      } else {
+        // Animation and transparency effects live in the window manager, not
+        // the registry, so there is nothing to read back here. Saying so beats
+        // reporting a value that is not real.
+        current = 'not readable - Shine sets it but Windows does not report it';
+      }
+      rows.push({ setting: name, group: entry.group, current, description: entry.description });
+    }
+    return { count: rows.length, settings: rows };
+  },
+
+  async set_appearance(args) {
+    const changes = [];
+    const parts = [];
+
+    const mode = String(args.theme || '').toLowerCase();
+    if (mode) {
+      if (!['light', 'dark', 'system'].includes(mode)) {
+        throw new Error(`theme must be "light", "dark" or "system", not "${mode}".`);
+      }
+      // 0 = dark, 1 = light. "system" clears both so Windows follows the
+      // accent setting again.
+      const light = mode === 'light' ? 1 : mode === 'dark' ? 0 : null;
+      parts.push(`
+$key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'
+if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+${light === null
+  ? `Remove-ItemProperty -Path $key -Name AppsUseLightTheme -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path $key -Name SystemUsesLightTheme -ErrorAction SilentlyContinue`
+  : `Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value ${light} -Type DWord -Force
+Set-ItemProperty -Path $key -Name SystemUsesLightTheme -Value ${light} -Type DWord -Force`}
+Write-Output "THEME_SET"`.trim());
+      changes.push(`theme=${mode}`);
+    }
+
+    if (args.transparency !== undefined) {
+      const on = args.transparency ? 1 : 0;
+      parts.push(`
+$sig = @'
+[DllImport("user32.dll")] public static extern int SystemParametersInfo(uint a, uint b, uint c, uint d);
+'@
+$t = Add-Type -MemberDefinition $sig -Name 'Spi' -Namespace 'Shine' -PassThru
+$t::SystemParametersInfo(0x0013, 0, ${on}, 0x0000) | Out-Null
+Write-Output "TRANSPARENCY_SET"`.trim());
+      changes.push(`transparency=${args.transparency ? 'on' : 'off'}`);
+    }
+
+    if (args.animations !== undefined) {
+      const on = args.animations ? 1 : 0;
+      parts.push(`
+$sig2 = @'
+[DllImport("user32.dll")] public static extern int SystemParametersInfo(uint a, uint b, uint c, uint d);
+'@
+$t2 = Add-Type -MemberDefinition $sig2 -Name 'Spi2' -Namespace 'Shine2' -PassThru
+$t2::SystemParametersInfo(0x0048, 0, ${on}, 0x0003) | Out-Null
+Write-Output "ANIMATIONS_SET"`.trim());
+      changes.push(`animations=${args.animations ? 'on' : 'off'}`);
+    }
+
+    if (!parts.length) {
+      throw new Error('set_appearance needs at least one of: theme, transparency, animations.');
+    }
+
+    // Nudge every top-level window into repainting so the change is instant.
+    const refresh = `
+$sigR = @'
+[DllImport("user32.dll")] public static extern int SystemParametersInfo(uint a, uint b, uint c, uint d);
+'@
+$r = Add-Type -MemberDefinition $sigR -Name 'SpiR' -Namespace 'ShineR' -PassThru
+$r::SystemParametersInfo(0x031A, 0, 0, 0x0002) | Out-Null`;
+
+    const script = `${parts.join('\n')}\n${refresh}\nWrite-Output "DONE"`;
+    const r = await runPowerShell(script, { timeoutMs: 30000 });
+    if (!r.ok) throw new Error(`Could not change the appearance settings: ${r.stderr || 'unknown error'}`);
+    return { changed: changes, note: 'Sign-out and back in if some windows do not repaint immediately.' };
+  },
 };
 
 module.exports = {
   toolImpls,
+  WINDOWS_SETTINGS,
   runCommand,
   runPowerShell,
   runCmd,

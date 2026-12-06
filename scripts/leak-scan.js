@@ -50,15 +50,6 @@ const LINUX_WORDS = [
   /\bdpkg\b/i,
 ];
 
-// Still Windows-only: the settings trio has not been ported, so naming
-// Windows there describes what the tool actually does today. This list has
-// to shrink to nothing before Linux ships.
-const WINDOWS_ONLY_TOOLS = new Set([
-  'change_windows_setting',
-  'list_windows_settings',
-  'set_appearance',
-]);
-
 function load(platformValue) {
   Object.defineProperty(process, 'platform', { value: platformValue, configurable: true });
   // The prompt prints os.type(), which comes from the real machine rather than
@@ -91,9 +82,6 @@ function scan(platformValue) {
   let scanned = 0;
 
   for (const [name, tool] of tools.TOOL_MAP) {
-    // These still only work on Windows, so their wording is honest about the
-    // tool they describe. They must be gone from this list before Linux ships.
-    if (!isWindows && WINDOWS_ONLY_TOOLS.has(name)) continue;
     const props = (tool.parameters && tool.parameters.properties) || {};
     const texts = [tool.description, ...Object.values(props).map((p) => (p && p.description) || '')];
     for (const text of texts) {
@@ -107,6 +95,19 @@ function scan(platformValue) {
   const prompt = String(index.buildSystemPrompt(''));
   for (const re of foreign) {
     if (re.test(prompt)) hits.push(`system prompt :: ${re} :: ...${prompt.match(re)[0]}...`);
+  }
+
+  // The setting descriptions are model-facing too: list_windows_settings
+  // hands them straight to the model, so a Windows word in the Linux table
+  // reaches a Linux build exactly the way a wrong tool description would.
+  const tableModule = require(path.join(AGENT_DIR, 'platform', isWindows ? 'windows.js' : 'linux.js'));
+  const table = isWindows ? tableModule.WINDOWS_SETTINGS : tableModule.LINUX_SETTINGS;
+  for (const [name, entry] of Object.entries(table)) {
+    scanned += 1;
+    const text = entry.description || '';
+    for (const re of foreign) {
+      if (re.test(text)) hits.push(`setting ${name} :: ${re} :: ${text.slice(0, 140)}`);
+    }
   }
 
   return { hits, scanned, tools: tools.TOOL_MAP.size };

@@ -355,6 +355,93 @@ section('Linux: shell choice');
   const chained = await linux.runCommand('true && echo ok', { shell: 'sh' });
   check('an && chain is simply a command', chained.shell === 'sh', chained.shell);
 
+  section('Linux: the settings table');
+
+  // The whole point of the table is that it is closed: a name that is not in
+  // it cannot reach a schema, so "change any setting" never becomes an
+  // arbitrary write. These pin the shape that property depends on.
+  const settingsTable = linux.LINUX_SETTINGS;
+  const rows = linux.settingRows();
+
+  check('the table is a real list of settings', rows.length >= 24, `${rows.length} settings`);
+  check('every setting has a group', rows.every((r) => Boolean(r.group)), rows.filter((r) => !r.group).map((r) => r.name).join(','));
+  check('every setting has a description', rows.every((r) => (r.description || '').length > 10), rows.filter((r) => (r.description || '').length <= 10).map((r) => r.name).join(','));
+  check('appearance, accessibility and desktop behaviour are all covered', ['appearance', 'accessibility', 'desktop'].every((g) => rows.some((r) => r.group === g)));
+  check('names are unique', new Set(rows.map((r) => r.name)).size === rows.length);
+  check('every setting points at a real schema and key', rows.every((r) => /^org\./.test(r.schema) && /^[a-z0-9-]+$/.test(r.key)), rows.filter((r) => !/^org\./.test(r.schema || '')).map((r) => r.name).join(','));
+  check('only known value types', rows.every((r) => ['bool', 'enum', 'num'].includes(r.type)), [...new Set(rows.map((r) => r.type))].join(','));
+  check('no setting is a free-form write', !rows.some((r) => r.type === 'string'));
+  check('the settings tools are implemented on this platform', ['change_windows_setting', 'list_windows_settings', 'set_appearance'].every((n) => typeof linux.toolImpls[n] === 'function'));
+
+  section('Linux: gsettings spelling');
+
+  check('a boolean travels bare', linux.gsettingsLiteral({ type: 'bool' }, true) === 'true');
+  check('off is bare false too', linux.gsettingsLiteral({ type: 'bool' }, false) === 'false');
+  check('a boolean is never quoted, which would make it a string', !/^'/.test(linux.gsettingsLiteral({ type: 'bool' }, true)));
+  check('an enum is quoted as GVariant', linux.gsettingsLiteral({ type: 'enum', on: 'prefer-dark', off: 'prefer-light' }, true) === "'prefer-dark'");
+  check('a number is bare', linux.gsettingsLiteral({ type: 'num', on: 48, off: 32 }, true) === '48');
+  check('switching off a resettable setting resets it', linux.gsettingsLiteral({ type: 'num', on: 48, off: 32, resetOnOff: true }, false) === null);
+
+  const darkOn = linux.gsettingsWriteCommand([linux.writesFor(settingsTable.dark_mode, true)]);
+  check('dark mode writes the modern key first', darkOn.startsWith("gsettings set 'org.gnome.desktop.interface' 'color-scheme' 'prefer-dark'"), darkOn);
+  check('dark mode falls back to the older GTK theme', /2>\/dev\/null \|\|\ngsettings set 'org\.gnome\.desktop\.interface' 'gtk-theme' 'Adwaita-dark'/.test(darkOn), darkOn);
+  check('the fallback only runs when the first is refused', darkOn.includes('2>/dev/null ||'), darkOn);
+
+  const contrastOff = linux.gsettingsWriteCommand([linux.writesFor(settingsTable.high_contrast, false)]);
+  check('switching high contrast off resets the key', contrastOff === "gsettings reset 'org.gnome.desktop.interface' 'gtk-theme'", contrastOff);
+
+  const single = linux.gsettingsWriteCommand([[{ schema: 'a.b', key: 'k', literal: 'true' }]]);
+  check('a single write has no fallback operator', !single.includes('||'), single);
+
+  const sequential = linux.gsettingsWriteCommand([
+    [{ schema: 'a.b', key: 'k1', literal: 'true' }],
+    [{ schema: 'a.b', key: 'k2', literal: 'false' }],
+  ]);
+  check('independent writes run in turn rather than as alternatives', sequential.split('\n').length === 2 && !sequential.includes('||'), JSON.stringify(sequential));
+
+  section('Linux: reading the settings back');
+
+  const readScript = linux.gsettingsReadCommand(rows);
+  const probes = rows.length + rows.filter((r) => r.alt).length;
+  check('one probe per setting, plus one per fallback', readScript.split('\n').length === probes, `${readScript.split('\n').length} vs ${probes}`);
+  check('dark mode is read from both spellings', readScript.includes("'dark_mode~alt'"), 'no alt probe');
+  check('a key this desktop lacks reports unavailable instead of failing', readScript.includes('|| printf unavailable'));
+  check('schemas and keys are quoted on the way in', readScript.includes("gsettings get 'org.gnome.desktop.interface' 'color-scheme'"));
+  check('no unquoted schema reaches the shell', !/gsettings get org\./.test(readScript));
+
+  const parsed = linux.parseGsettingsRead("dark_mode\t'prefer-dark'\nanimations\ttrue\nmalformed");
+  check('a value comes back', parsed.get('dark_mode') === "'prefer-dark'", JSON.stringify([...parsed]));
+  check('a line without a tab is ignored', !parsed.has('malformed'));
+
+  check('boolean true reads as on', linux.gsettingsDisplay({ name: 'animations', type: 'bool' }, 'true') === 'on');
+  check('boolean false reads as off', linux.gsettingsDisplay({ name: 'animations', type: 'bool' }, 'false') === 'off');
+  check('dark mode reads as dark', linux.gsettingsDisplay({ name: 'dark_mode', type: 'enum' }, "'prefer-dark'") === 'dark');
+  check('the older spelling reads as dark too', linux.gsettingsDisplay({ name: 'dark_mode', type: 'enum' }, "'Adwaita-dark'") === 'dark');
+  check('following the desktop reads as system', linux.gsettingsDisplay({ name: 'dark_mode', type: 'enum' }, "'default'") === 'system');
+  check('high contrast reads as on', linux.gsettingsDisplay({ name: 'high_contrast', type: 'enum' }, "'HighContrast'") === 'on');
+  check('a key this desktop does not have says so', linux.gsettingsDisplay({ name: 'x', type: 'bool' }, 'unavailable') === 'not available on this desktop');
+  check('an unreadable setting says so', linux.gsettingsDisplay({ name: 'x', type: 'bool' }, undefined) === 'not available on this desktop');
+  check('a number reads back as itself', linux.gsettingsDisplay({ name: 'large_text', type: 'num' }, '1.25') === '1.25');
+
+  section('Linux: the settings tools refuse before they run');
+
+  // These all throw before a process is spawned, so they are honest on a
+  // machine with no gsettings - which is the only kind this suite runs on.
+  const unknownSetting = await linux.toolImpls.change_windows_setting({ setting: 'delete_everything', value: true }).catch((e) => e);
+  check('an unknown setting is refused', unknownSetting instanceof Error && /no system setting called/i.test(unknownSetting.message), String(unknownSetting));
+
+  const injection = await linux.toolImpls.change_windows_setting({ setting: '/etc/passwd', value: true }).catch((e) => e);
+  check('a path is not accepted as a setting name', injection instanceof Error && /no system setting called/i.test(injection.message), String(injection));
+
+  const noArgs = await linux.toolImpls.set_appearance({}).catch((e) => e);
+  check('set_appearance requires at least one option', noArgs instanceof Error && /needs at least one of/.test(noArgs.message), String(noArgs));
+
+  const badTheme = await linux.toolImpls.set_appearance({ theme: 'purple' }).catch((e) => e);
+  check('set_appearance rejects a nonsense theme', badTheme instanceof Error && /light.*dark.*system/i.test(badTheme.message), String(badTheme));
+
+  const onlyTransparency = await linux.toolImpls.set_appearance({ transparency: true }).catch((e) => e);
+  check('transparency is reported as unavailable rather than pretended', onlyTransparency instanceof Error && /cannot change transparency/.test(onlyTransparency.message), String(onlyTransparency));
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) {
     console.log(`failures:\n  - ${failures.join('\n  - ')}`);

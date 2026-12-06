@@ -97,7 +97,7 @@ function buildSystemPrompt(extraContext = '') {
 - Common examples: "turn on dark mode", "switch to light mode", "turn on the narrator", "turn off telemetry", "turn off suggested apps", "make the taskbar centred".`
     : `- The user can ask for a system setting by name: appearance, accessibility, or desktop behaviour. Call list_windows_settings to find the exact setting name and see its current value, then change_windows_setting with that name and true or false.
 - Common examples: "turn on dark mode", "switch to light mode", "turn on the screen reader", "turn off window animations", "make the cursor bigger".
-- Some settings simply have no counterpart on this desktop. If the setting is not in the list, say so rather than inventing a key.`;
+- The list is this desktop's own and it is complete: if a name is not in it, this desktop has no such setting. Say that rather than inventing a key.`;
   const safetyLine = win
     ? '- Never attempt to delete an entire drive, wipe the System folder, edit the registry, disable antivirus, or create admin accounts.'
     : '- Never attempt to delete an entire drive, wipe the system folders, edit system configuration as root, disable the firewall, or create admin accounts.';

@@ -276,11 +276,15 @@ const TOOLS = [
   ),
   T(
     'change_windows_setting',
-    'Change one named Windows setting: appearance (dark mode, transparency, taskbar position), accessibility (magnifier, narrator, high contrast, sticky keys, cursor size), or experimental feature flags (Developer Mode, telemetry, ads, tips, search suggestions). Call list_windows_settings first to see every supported name and its current value.',
+    WIN
+      ? 'Change one named Windows setting: appearance (dark mode, transparency, taskbar position), accessibility (magnifier, narrator, high contrast, sticky keys, cursor size), or experimental feature flags (Developer Mode, telemetry, ads, tips, search suggestions). Call list_windows_settings first to see every supported name and its current value.'
+      : 'Change one named system setting: appearance (dark mode, animations, clock), accessibility (screen reader, magnifier, high contrast, sticky keys, large text), or desktop behaviour (workspaces, tiling, notifications, scrolling). Call list_windows_settings first to see every supported name and its current value.',
     {
       type: 'object',
       properties: {
-        setting: str('The setting name, e.g. "dark_mode", "narrator", "high_contrast", "telemetry".'),
+        setting: WIN
+          ? str('The setting name, e.g. "dark_mode", "narrator", "high_contrast", "telemetry".')
+          : str('The setting name, e.g. "dark_mode", "screen_reader", "sticky_keys", "notifications".'),
         value: bool('true to switch it on, false to switch it off. For dark_mode, false means light mode.'),
       },
       required: ['setting'],
@@ -290,7 +294,9 @@ const TOOLS = [
   ),
   T(
     'list_windows_settings',
-    'List every Windows setting Shine knows how to change, grouped, with its current value. Use this before change_windows_setting so you use a real setting name.',
+    WIN
+      ? 'List every Windows setting Shine knows how to change, grouped, with its current value. Use this before change_windows_setting so you use a real setting name.'
+      : 'List every system setting Shine knows how to change on this desktop, grouped, with its current value. Use this before change_windows_setting so you use a real setting name.',
     {
       type: 'object',
       properties: {},
@@ -380,12 +386,18 @@ const TOOLS = [
   ),
   T(
     'set_appearance',
-    'Change how Windows looks: switch between light and dark mode, turn window transparency on or off, and turn animations on or off. Takes effect immediately, no restart needed.',
+    WIN
+      ? 'Change how Windows looks: switch between light and dark mode, turn window transparency on or off, and turn animations on or off. Takes effect immediately, no restart needed.'
+      : 'Change how the desktop looks: switch between light and dark mode, and turn animations on or off. Takes effect immediately, no restart needed.',
     {
       type: 'object',
       properties: {
-        theme: str('"light", "dark", or "system" to follow the Windows setting.'),
-        transparency: bool('Turn transparency effects on or off.'),
+        theme: WIN
+          ? str('"light", "dark", or "system" to follow the Windows setting.')
+          : str('"light", "dark", or "system" to follow the desktop default.'),
+        // Only Windows has a system-wide transparency switch; offering it here
+        // would promise a control this desktop does not have.
+        ...(WIN ? { transparency: bool('Turn transparency effects on or off.') } : {}),
         animations: bool('Turn window animations on or off.'),
       },
       additionalProperties: false,

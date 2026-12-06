@@ -679,6 +679,218 @@ async function audioBackend() {
   return null;
 }
 
+/* ------------------------------------------------------------------ */
+/* Desktop settings Shine knows how to change                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The settings change_windows_setting is allowed to touch, here.
+ *
+ * Same rule as the Windows table: a fixed list rather than free-form writes,
+ * so the model can only ever reach settings someone chose to expose. Every
+ * entry is a GSettings key, which means this is the GNOME list - a desktop
+ * without those schemas reports each one as unavailable rather than failing,
+ * and the model is told to say so instead of inventing a key.
+ *
+ * The tool keeps its Windows spelling because the name is part of the
+ * contract the model already knows; which settings that name reaches is
+ * decided per platform, like every other tool here.
+ */
+const IFACE = 'org.gnome.desktop.interface';
+const A11Y_APPS = 'org.gnome.desktop.a11y.applications';
+const A11Y_KB = 'org.gnome.desktop.a11y.keyboard';
+const A11Y_MOUSE = 'org.gnome.desktop.a11y.mouse';
+const WM_PREFS = 'org.gnome.desktop.wm.preferences';
+const MUTTER = 'org.gnome.mutter';
+const NOTIFY = 'org.gnome.desktop.notifications';
+const TOUCHPAD = 'org.gnome.desktop.peripherals.touchpad';
+const MOUSE = 'org.gnome.desktop.peripherals.mouse';
+const PRIVACY = 'org.gnome.desktop.privacy';
+
+/**
+ * type is how the value is spelled on the wire, not what it means:
+ *   bool - `true`/`false`, bare, because quoted it is a string and the type
+ *          check rejects it
+ *   enum - a quoted GVariant string such as 'prefer-dark'
+ *   num  - a bare number
+ *
+ * resetOnOff means "off" is the schema's own default rather than a value we
+ * pick, which is how turning something off leaves no trace of our guess.
+ * alt is the older spelling of the same setting, tried only when the primary
+ * key does not exist - color-scheme arrived in GNOME 42.
+ */
+const LINUX_SETTINGS = {
+  // Appearance
+  dark_mode: {
+    group: 'appearance', type: 'enum', schema: IFACE, key: 'color-scheme',
+    on: 'prefer-dark', off: 'prefer-light',
+    alt: { type: 'enum', schema: IFACE, key: 'gtk-theme', on: 'Adwaita-dark', off: 'Adwaita' },
+    description: 'Dark mode across the desktop. Off means light mode.',
+  },
+  animations: { group: 'appearance', type: 'bool', schema: IFACE, key: 'enable-animations', description: 'Window and menu animations.' },
+  hot_corners: { group: 'appearance', type: 'bool', schema: IFACE, key: 'enable-hot-corners', description: 'The hot corner at the top left of the screen.' },
+  overlay_scrollbars: { group: 'appearance', type: 'bool', schema: IFACE, key: 'overlay-scrolling', description: 'Scrollbars that fade out instead of sitting in the way.' },
+  show_battery_percentage: { group: 'appearance', type: 'bool', schema: IFACE, key: 'show-battery-percentage', description: 'Show the battery as a percentage in the top bar.' },
+  clock_show_weekday: { group: 'appearance', type: 'bool', schema: IFACE, key: 'clock-show-weekday', description: 'Show the day of the week in the clock.' },
+  clock_show_seconds: { group: 'appearance', type: 'bool', schema: IFACE, key: 'clock-show-seconds', description: 'Show seconds in the clock.' },
+
+  // Accessibility
+  screen_reader: { group: 'accessibility', type: 'bool', schema: A11Y_APPS, key: 'screen-reader-enabled', description: 'Screen reader that reads text aloud.' },
+  screen_keyboard: { group: 'accessibility', type: 'bool', schema: A11Y_APPS, key: 'screen-keyboard-enabled', description: 'On-screen keyboard.' },
+  magnifier: { group: 'accessibility', type: 'bool', schema: A11Y_APPS, key: 'screen-magnifier-enabled', description: 'The screen magnifier.' },
+  high_contrast: {
+    group: 'accessibility', type: 'enum', schema: IFACE, key: 'gtk-theme',
+    on: 'HighContrast', off: null, resetOnOff: true,
+    description: 'High contrast colour scheme. Off returns to the normal theme.',
+  },
+  sticky_keys: { group: 'accessibility', type: 'bool', schema: A11Y_KB, key: 'stickykeys-enable', description: 'Sticky keys, so modifier keys latch.' },
+  filter_keys: { group: 'accessibility', type: 'bool', schema: A11Y_KB, key: 'slowkeys-enable', description: 'Slow keys, ignores brief keystrokes.' },
+  bounce_keys: { group: 'accessibility', type: 'bool', schema: A11Y_KB, key: 'bouncekeys-enable', description: 'Bounce keys, ignores a key pressed twice too fast.' },
+  mouse_keys: { group: 'accessibility', type: 'bool', schema: A11Y_KB, key: 'mousekeys-enable', description: 'Move the pointer with the number pad.' },
+  dwell_click: { group: 'accessibility', type: 'bool', schema: A11Y_MOUSE, key: 'dwell-click-enabled', description: 'Click by holding the pointer still.' },
+  locate_pointer: { group: 'accessibility', type: 'bool', schema: IFACE, key: 'locate-pointer', description: 'Flash the pointer when Ctrl is pressed.' },
+  cursor_blink: { group: 'accessibility', type: 'bool', schema: IFACE, key: 'cursor-blink', description: 'Blink the text cursor.' },
+  cursor_large: {
+    group: 'accessibility', type: 'num', schema: IFACE, key: 'cursor-size',
+    on: 48, off: 32, resetOnOff: true,
+    description: 'A large pointer instead of the default size.',
+  },
+  large_text: {
+    group: 'accessibility', type: 'num', schema: IFACE, key: 'text-scaling-factor',
+    on: 1.25, off: 1, resetOnOff: true,
+    description: 'Larger text everywhere. Off returns to the default size.',
+  },
+
+  // Desktop behaviour
+  dynamic_workspaces: { group: 'desktop', type: 'bool', schema: MUTTER, key: 'dynamic-workspaces', description: 'Workspaces are created and removed as needed.' },
+  edge_tiling: { group: 'desktop', type: 'bool', schema: MUTTER, key: 'edge-tiling', description: 'Tile a window when it is dragged to the screen edge.' },
+  notifications: { group: 'desktop', type: 'bool', schema: NOTIFY, key: 'show-banners', description: 'Notification banners across the top of the screen.' },
+  natural_scrolling: { group: 'desktop', type: 'bool', schema: MOUSE, key: 'natural-scroll', description: 'Scroll the way the content moves, not the way the bar does.' },
+  tap_to_click: { group: 'desktop', type: 'bool', schema: TOUCHPAD, key: 'tap-to-click', description: 'Tap the touchpad to click.' },
+  raise_on_click: { group: 'desktop', type: 'bool', schema: WM_PREFS, key: 'raise-on-click', description: 'Bring a window to the front when it is clicked.' },
+  remember_recent_files: { group: 'desktop', type: 'bool', schema: PRIVACY, key: 'remember-recent-files', description: 'Keep a list of recently opened files.' },
+};
+
+/** The table as rows, each carrying the name it is filed under. */
+function settingRows() {
+  return Object.entries(LINUX_SETTINGS).map(([name, entry]) => ({ ...entry, name }));
+}
+
+/**
+ * The value to hand gsettings, or null to reset the key to its default.
+ *
+ * Booleans travel bare on purpose: `gsettings set s k 'true'` is a string
+ * and the schema rejects it, and that is exactly the kind of mistake that
+ * only shows up on the machine you cannot test on first.
+ */
+function gsettingsLiteral(target, enabled) {
+  if (target.resetOnOff && !enabled) return null;
+  if (target.type === 'bool') return enabled ? 'true' : 'false';
+  if (target.type === 'num') return String(enabled ? target.on : target.off);
+  return shellQuote(String(enabled ? target.on : target.off));
+}
+
+/**
+ * One write, as shell text.
+ * @param {{schema:string,key:string,literal:string|null}} write
+ */
+function gsettingsWriteLine(write) {
+  return write.literal === null
+    ? `gsettings reset ${shellQuote(write.schema)} ${shellQuote(write.key)}`
+    : `gsettings set ${shellQuote(write.schema)} ${shellQuote(write.key)} ${write.literal}`;
+}
+
+/**
+ * Groups of alternative writes, as one script.
+ *
+ * A group is "try these in order": dark mode writes color-scheme and falls
+ * back to the GTK theme when the schema is too old to have it. Groups run one
+ * after another and each must succeed, which is how theme and animations are
+ * applied together without the second hiding a failure in the first.
+ *
+ * Pure - it returns text and runs nothing, so the tests can pin the exact
+ * spelling on a machine with no gsettings at all.
+ *
+ * @param {Array<Array<{schema:string,key:string,literal:string|null}>>} groups
+ */
+function gsettingsWriteCommand(groups) {
+  return groups
+    .map((alternatives) =>
+      alternatives
+        .map((write, i) => {
+          const line = gsettingsWriteLine(write);
+          return i === alternatives.length - 1 ? line : `${line} 2>/dev/null ||`;
+        })
+        .join('\n')
+    )
+    .join('\n');
+}
+
+/** Every write one setting needs, primary first, fallbacks after it. */
+function writesFor(target, enabled) {
+  const list = [{ schema: target.schema, key: target.key, literal: gsettingsLiteral(target, enabled) }];
+  if (target.alt) list.push({ schema: target.alt.schema, key: target.alt.key, literal: gsettingsLiteral(target.alt, enabled) });
+  return list;
+}
+
+/**
+ * Reads every setting in one script.
+ *
+ * One process rather than twenty-seven: spawning gsettings is not free and
+ * list_windows_settings sits inside a tool call. Each line is
+ * `name<TAB>raw`, and a key this desktop does not have prints `unavailable`
+ * instead of taking the whole script down with it.
+ *
+ * @param {Array<object>} rows from settingRows()
+ */
+function gsettingsReadCommand(rows) {
+  const probes = [];
+  for (const entry of rows) {
+    probes.push({ label: entry.name, schema: entry.schema, key: entry.key });
+    if (entry.alt) probes.push({ label: `${entry.name}~alt`, schema: entry.alt.schema, key: entry.alt.key });
+  }
+  return probes
+    .map(
+      (p) =>
+        `printf '%s\\t%s\\n' ${shellQuote(p.label)} "$(gsettings get ${shellQuote(p.schema)} ${shellQuote(p.key)} 2>/dev/null || printf unavailable)"`
+    )
+    .join('\n');
+}
+
+/** label -> raw value, from gsettingsReadCommand's output. */
+function parseGsettingsRead(stdout) {
+  const found = new Map();
+  for (const line of String(stdout || '').split('\n')) {
+    const i = line.indexOf('\t');
+    if (i === -1) continue;
+    found.set(line.slice(0, i), line.slice(i + 1).trim());
+  }
+  return found;
+}
+
+/**
+ * What the model should be told for one raw value.
+ *
+ * gsettings hands back GVariant text - `true`, `'prefer-dark'`, `48` - which
+ * is the format of a config file rather than an answer. Strip the quotes and
+ * spell the two enums the way the Windows side spells them, so a setting
+ * reads the same on either machine.
+ */
+function gsettingsDisplay(entry, raw) {
+  if (raw === undefined || raw === null || raw === '' || raw === 'unavailable') {
+    return 'not available on this desktop';
+  }
+  const value = String(raw).replace(/^'|'$/g, '');
+  if (entry.type === 'bool') return value === 'true' ? 'on' : 'off';
+  if (entry.name === 'dark_mode') {
+    if (value === 'prefer-dark' || value === 'Adwaita-dark') return 'dark';
+    if (value === 'prefer-light' || value === 'Adwaita') return 'light';
+    if (value === 'default') return 'system';
+  }
+  if (entry.name === 'high_contrast') return value === 'HighContrast' ? 'on' : 'off';
+  return value;
+}
+
 /**
  * The tools whose behaviour *is* the desktop.
  *
@@ -998,6 +1210,121 @@ const toolImpls = {
     if (plan.note) out.note = plan.note;
     return out;
   },
+
+  /**
+   * Changes a named setting on this desktop.
+   *
+   * The table is the whole safety story, exactly as on Windows: a name that
+   * is not in it never reaches a schema, so "change any setting" cannot
+   * become an arbitrary write. What differs is only where the names point.
+   */
+  async change_windows_setting(args) {
+    const setting = String(args.setting || '').trim();
+    const value = args.value;
+    const enabled = value === undefined ? true : value === true || String(value).toLowerCase() === 'true' || String(value).toLowerCase() === 'on' || value === 1;
+
+    const entry = LINUX_SETTINGS[setting];
+    if (!entry) {
+      const groups = [...new Set(Object.values(LINUX_SETTINGS).map((s) => s.group))].join(', ');
+      throw new Error(
+        `There is no system setting called "${setting}" in Shine's list. Available groups: ${groups}. Call list_windows_settings to see every setting Shine knows how to change.`
+      );
+    }
+
+    const r = await runCommand(gsettingsWriteCommand([writesFor(entry, enabled)]), { timeoutMs: 15000 });
+    if (!r.ok) {
+      const detail = String(r.stderr || r.stdout || 'gsettings failed').trim().replace(/\s+/g, ' ').slice(0, 300);
+      throw new Error(
+        `Could not change ${setting} on this desktop: ${detail}. This desktop may not have that setting - call list_windows_settings to see what it offers.`
+      );
+    }
+    return { setting, group: entry.group, value: enabled };
+  },
+
+  /** Reports what every supported setting is currently set to, here. */
+  async list_windows_settings() {
+    const rows = settingRows();
+    const res = await runCommand(gsettingsReadCommand(rows), { timeoutMs: 30000 });
+    const found = res.ok ? parseGsettingsRead(res.stdout) : new Map();
+
+    const settings = rows.map((entry) => {
+      let raw = found.get(entry.name);
+      // The primary key can be the one that is missing: color-scheme only
+      // exists from GNOME 42, so on an older desktop the GTK theme is the
+      // only honest answer to "is dark mode on?".
+      if ((raw === undefined || raw === 'unavailable') && entry.alt) {
+        const altRaw = found.get(`${entry.name}~alt`);
+        if (altRaw !== undefined && altRaw !== 'unavailable') raw = altRaw;
+      }
+      return {
+        setting: entry.name,
+        group: entry.group,
+        current: gsettingsDisplay({ ...entry, name: entry.name }, raw),
+        description: entry.description,
+      };
+    });
+
+    const out = { count: settings.length, settings };
+    if (!res.ok) out.note = 'gsettings did not run, so nothing could be read back.';
+    return out;
+  },
+
+  async set_appearance(args) {
+    const changes = [];
+    const skipped = [];
+    const groups = [];
+
+    const mode = String(args.theme || '').toLowerCase();
+    if (mode) {
+      if (!['light', 'dark', 'system'].includes(mode)) {
+        throw new Error(`theme must be "light", "dark" or "system", not "${mode}".`);
+      }
+      // "default" is GSettings' own word for following the desktop, which is
+      // what "system" means on Windows. The second write is the pre-42
+      // spelling of the same thing and only runs if the first is refused.
+      const values = {
+        dark: [shellQuote('prefer-dark'), shellQuote('Adwaita-dark')],
+        light: [shellQuote('prefer-light'), shellQuote('Adwaita')],
+        system: [shellQuote('default'), null],
+      }[mode];
+      groups.push([
+        { schema: IFACE, key: 'color-scheme', literal: values[0] },
+        { schema: IFACE, key: 'gtk-theme', literal: values[1] },
+      ]);
+      changes.push(`theme=${mode}`);
+    }
+
+    if (args.transparency !== undefined) {
+      // GNOME has no system-wide transparency switch - each theme decides
+      // for itself. Reporting a change that did not happen would be worse
+      // than saying so.
+      skipped.push('transparency: this desktop has no system-wide switch for it');
+    }
+
+    if (args.animations !== undefined) {
+      groups.push([{ schema: IFACE, key: 'enable-animations', literal: args.animations ? 'true' : 'false' }]);
+      changes.push(`animations=${args.animations ? 'on' : 'off'}`);
+    }
+
+    if (!changes.length) {
+      throw new Error(
+        skipped.length
+          ? 'set_appearance cannot change transparency on this desktop. It takes theme and animations.'
+          : 'set_appearance needs at least one of: theme, transparency, animations.'
+      );
+    }
+
+    const r = await runCommand(gsettingsWriteCommand(groups), { timeoutMs: 20000 });
+    if (!r.ok) {
+      throw new Error(
+        `Could not change the appearance settings: ${String(r.stderr || r.stdout || 'gsettings failed').trim().replace(/\s+/g, ' ').slice(0, 300)}`
+      );
+    }
+
+    const out = { changed: changes };
+    if (skipped.length) out.skipped = skipped;
+    return out;
+  },
 };
 
 /**
@@ -1061,4 +1388,15 @@ module.exports = {
   parseWpctlVolume,
   parsePactlVolume,
   audioBackend,
+  // The settings table and the text it turns into. The builders are pure on
+  // purpose: they are what lets the suite pin the gsettings spelling from a
+  // machine that has no gsettings.
+  LINUX_SETTINGS,
+  settingRows,
+  gsettingsLiteral,
+  gsettingsWriteCommand,
+  writesFor,
+  gsettingsReadCommand,
+  parseGsettingsRead,
+  gsettingsDisplay,
 };
