@@ -55,7 +55,21 @@ const vendor = fromAsar(path.join('vendor', 'shine.html'));
 check('the offline fallback is in the payload', vendor !== null);
 if (vendor) {
   check('the fallback carries the background layer', /shineUserBackgroundLayer/i.test(vendor));
-  check('the fallback matches the live page byte for byte', vendor.length === 1536163, `${vendor.length} bytes`);
+  // The repo copy is what `refresh-vendor.js` pulls off the live site, so
+  // matching it proves the payload carries the snapshot we meant to ship.
+  // Pinning a byte count here instead goes stale the next time Lovable
+  // deploys, which is how a stale fallback gets published unnoticed.
+  let bundled = null;
+  try {
+    bundled = fs.readFileSync(path.join(root, 'vendor', 'shine.html'));
+  } catch (err) {
+    bundled = null;
+  }
+  check(
+    'the fallback matches the bundled snapshot byte for byte',
+    bundled !== null && bundled.toString('utf8') === vendor,
+    bundled ? `${bundled.length} bytes in the repo` : 'vendor/shine.html unreadable'
+  );
 }
 
 // Vision is spread across five files; any one of them missing from the asar
