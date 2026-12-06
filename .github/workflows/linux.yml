@@ -1,0 +1,79 @@
+name: Linux packages
+
+# AppImage cannot be cross-compiled from Windows - electron-builder says so
+# outright - so the Linux packages are built on a real Linux runner rather
+# than emulated. That is also the first honest test of the port: the runner
+# has bash, gsettings and a real desktop schema set, which no Windows machine
+# does, so the settings table gets exercised against the schemas it names.
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # rpmbuild is what fpm shells out to for the rpm target. electron-builder
+      # does not ship it on Linux, and its absence is discovered halfway
+      # through the build rather than up front.
+      - name: Install the rpm toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+
+      # The build runs before the tests on purpose. A test that fails on a
+      # machine nobody has booted yet should leave the packages behind to
+      # inspect rather than nothing at all - and it still fails the run, so
+      # nothing gets published from a red build.
+      - name: Build the AppImage, deb and rpm
+        run: npm run build:linux
+
+      - name: List what was produced
+        run: ls -lh release/*.AppImage release/*.deb release/*.rpm
+
+      - name: Upload the packages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.rpm
+          if-no-files-found: error
+
+      - name: Unit tests
+        run: npm run test:linux
+
+      - name: Check no wording crosses machines
+        run: node scripts/leak-scan.js
+
+      # Only on a tag, and only if every step above succeeded - a failing
+      # test skips this by default, which is the point.
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          gh release upload "$GITHUB_REF_NAME"
+          release/*.AppImage release/*.deb release/*.rpm
+          --repo "$GITHUB_REPOSITORY" --clobber
