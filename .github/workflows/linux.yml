@@ -17,7 +17,13 @@ permissions:
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    # Pinned rather than ubuntu-latest. latest moved to 26.04, where
+    # electron-builder's bundled fpm 1.9.3 shells out to rpmbuild and fails
+    # with no message at all - only the rpm target, which is why this showed
+    # up as one red step after the AppImage and deb had already succeeded.
+    # 24.04 is the last image where that combination works; move it only
+    # alongside an electron-builder upgrade that carries a newer fpm.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Check out
